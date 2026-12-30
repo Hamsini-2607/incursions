@@ -240,7 +240,7 @@ document.getElementById('words').onchange = async e => {
 };
 
 // picked up automatically when they sit in the same folder as this page
-fetch('song.mp3', {method:'HEAD'}).then(r => { if (r.ok && !audio.src) audio.src = 'song.mp3'; }).catch(() => {});
+fetch('endoftheworldaudio.mp3', {method:'HEAD'}).then(r => { if (r.ok && !audio.src) audio.src = 'endoftheworldaudio.mp3'; }).catch(() => {});
 fetch('lyrics.lrc').then(r => r.ok ? r.text() : '').then(x => { if (x && !lines.length) readLyrics(x); }).catch(() => {});
 
 addEventListener('resize', resize);

@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two Worlds Collide</title>
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap');
+  html,body{margin:0;height:100%;overflow:hidden;background:#d29a74}
+  canvas{display:block;width:100%;height:100%}
+  nav{position:fixed;top:14px;right:14px;display:flex;gap:8px;transition:opacity .6s}
+  body.playing nav{opacity:.15} body.playing nav:hover,nav:focus-within{opacity:1}
+  button,label{font:14px "Courier New",monospace;color:#fff6e8;background:#4a3a38cc;border:0;border-radius:6px;padding:9px 14px;cursor:pointer}
+  input{position:absolute;width:1px;opacity:0}
+  label:focus-within,button:focus-visible{outline:2px solid #fff}
+  #lyric{position:fixed;left:5%;right:5%;top:50%;transform:translateY(-50%);text-align:center;
+    font:clamp(32px,5vw,68px) "Great Vibes",cursive;color:#fff;text-shadow:0 0 6px #000,0 0 18px #000;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="lyric" aria-live="polite">Load your song and lyrics, then press Play</div>
+<nav>
+  <label>Load song<input type="file" id="song" accept="audio/*"></label>
+  <label>Load lyrics<input type="file" id="words" accept=".lrc,.txt"></label>
+  <button id="play">Play</button>
+</nav>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const lyric = document.getElementById('lyric'), audio = new Audio();
+let W, H, world, t = 0, last = 0, playing = false, lines = [], bits = [];
+
+// Smooth random noise, used for jagged ridges and rock texture
+const hash = (x,y) => { const n = Math.sin(x*127.1 + y*311.7)*43758.5453; return n - Math.floor(n); };
+function noise(x,y){
+  const i = Math.floor(x), j = Math.floor(y), a = x-i, b = y-j, u = a*a*(3-2*a), v = b*b*(3-2*b);
+  const top = hash(i,j) + (hash(i+1,j)-hash(i,j))*u, bot = hash(i,j+1) + (hash(i+1,j+1)-hash(i,j+1))*u;
+  return top + (bot-top)*v;
+}
+const ridged = (x,y) => {
+  let sum = 0, amp = .55;
+  for (let o=0;o<4;o++){ sum += amp*(1 - Math.abs(noise(x,y)*2 - 1)); x *= 2.1; y *= 2.1; amp *= .48; }
+  return sum;
+};
+let R;   // planet radius
+function buildWorld(P){
+  const S = Math.ceil(R*2.7), m = S/2;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d'), seed = Math.random()*100;
+  const halo = x.createRadialGradient(m,m,R*.96,m,m,R*1.18);
+  halo.addColorStop(0,P.air); halo.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle = halo; x.fillRect(0,0,S,S);
+  // globe: oceans, continents, clouds, lit like a sphere
+  const n = 600, globe = document.createElement('canvas'); globe.width = globe.height = n;
+  const gx = globe.getContext('2d'), img = gx.createImageData(n,n), d = img.data;
+  for (let py=0;py<n;py++) for (let px=0;px<n;px++){
+    const u = px/n*2-1, v = py/n*2-1, q = u*u+v*v; if (q > 1) continue;
+    const z = Math.sqrt(1-q), lon = Math.atan2(u,z)*2.6, lat = Math.asin(v)*2.6;
+    const e = ridged(lon+seed, lat+seed);
+    let col = e < .66 ? P.sea : e < .69 ? P.sand : e < .83 ? P.land : P.peak;
+    const cloud = Math.max(0, noise(lon*2+seed, lat*4) + noise(lon*6, lat*9)*.4 - .85)*1.8;
+    const light = .35 + .85*Math.max(0, z*.8 - u*.3 - v*.25) + (e-.7)*.5;
+    const i = (py*n+px)*4;
+    for (let k=0;k<3;k++) d[i+k] = col[k]*light*(1-cloud) + 255*cloud;
+    d[i+3] = 255;
+  }
+  gx.putImageData(img,0,0); x.drawImage(globe, m-R, m-R, R*2, R*2);
+  // draw something standing on the surface at an angle (0 = the point facing the other Earth)
+  const stand = (a, fn) => { x.save(); x.translate(m,m); x.rotate(a); x.translate(0,-R+3); fn(); x.restore(); };
+  const tri = (col, pts) => { x.fillStyle = col; x.beginPath(); pts.forEach(p => x.lineTo(...p)); x.fill(); };
+  // small mountain ranges and cities lying ON the globe, so the outline stays round
+  const spot = (a, deep, fn) => stand(a, () => { x.translate(0, R*deep); fn(); });
+  for (const [a0,deep] of [[-.85,.16],[-.3,.3],[.4,.14],[.9,.33],[.05,.55]])
+    for (let k=0;k<14;k++) spot(a0 + (Math.random()-.5)*.25, deep + Math.random()*.07, () => {
+      const h = R*(.02+Math.random()*.035), w = h*1.1;
+      tri(P.rock, [[-w,0],[0,-h],[w,0]]); tri(P.shade, [[0,-h],[w,0],[w*.15,0]]);
+      tri('#f4f8ff', [[-w*.3,-h*.7],[0,-h],[w*.3,-h*.7]]);
+    });
+  const tower = (h, w) => {
+    x.fillStyle = P.tower; x.fillRect(-w/2,-h,w,h);
+    x.fillStyle = '#161a30'; x.fillRect(0,-h,w/2,h);
+    x.fillStyle = P.light;
+    for (let y=-h+2;y<-1;y+=4) if (Math.random()<.7) x.fillRect(-w/4,y,2,2);
+  };
+  for (const [a0,deep] of [[0,.14],[-.6,.1],[.65,.1],[-.2,.02],[.22,.02],[-.95,.03],[.95,.03],[-.55,.45],[.5,.45]]){
+    for (let k=0;k<90;k++){   // street lights around each city
+      x.fillStyle = P.light;
+      spot(a0 + (Math.random()-.5)*.3, Math.max(.01, deep + (Math.random()-.5)*.1), () => x.fillRect(0,0,2,2));
+    }
+    for (let k=0;k<28;k++){
+      const off = (Math.random()-.5)*.17;
+      spot(a0+off, deep + Math.random()*.03, () => tower(R*(.012 + Math.random()*.045*(1-Math.abs(off)*8)), R*.011));
+    }
+  }
+  return c;
+}
+
+const overworld = {air:'rgba(100,180,255,.8)', sea:[22,80,170], sand:[215,190,130], land:[50,135,70], peak:[140,120,100],
+  rock:'#8b8ea8', shade:'#4c4d6e', tower:'#8fd0f5', light:'#ffe28a'};
+const otherworld = {air:'rgba(255,100,90,.8)', sea:[75,20,70], sand:[230,140,90], land:[170,55,50], peak:[120,75,100],
+  rock:'#a86a70', shade:'#5a2f48', tower:'#c987d8', light:'#7ff6ff'};
+let upper, stars, pieces;
+
+function resize(){
+  W = cv.width = innerWidth; H = cv.height = innerHeight;
+  R = Math.min(H*.55, W*.45);
+  world = buildWorld(overworld); upper = buildWorld(otherworld);
+  const N = 9, ring = k => Array.from({length:N*2}, (_,i) => {
+    const a = (i + Math.random()*.6)*Math.PI/N, r = R*(k ? 1.1 : .42 + Math.random()*.25);
+    return [Math.cos(a)*r, Math.sin(a)*r];
+  });
+  const inner = ring(0), outer = ring(1), at = (r,i) => r[i % (N*2)];
+  pieces = [];
+  for (let i=0;i<N*2;i+=2){
+    const arc = r => [at(r,i), at(r,i+1), at(r,i+2)];
+    for (const pts of [[[0,0], ...arc(inner)], [...arc(inner), ...arc(outer).reverse()]]){
+      const cx = pts.reduce((n,v) => n+v[0], 0)/pts.length, cy = pts.reduce((n,v) => n+v[1], 0)/pts.length;
+      const len = Math.hypot(cx,cy) || 1;
+      pieces.push({pts, cx, cy, dx:cx/len, dy:cy/len, speed:.4 + Math.random(), spin:(Math.random()-.5)*.12});
+    }
+  }
+  stars = Array.from({length:250}, () => [Math.random()*W, Math.random()*H, Math.random()*2]);
+}
+
+const length = () => isFinite(audio.duration) ? audio.duration : 40;
+const impact = () => Math.min(length() * .45, 60);   // seconds until the worlds touch
+
+function draw(now){
+  const dt = Math.min((now - last) / 1000, .05); last = now;
+  if (playing){
+    t += dt;
+    if (audio.src && !audio.paused) t += (audio.currentTime - t) * .08; // stay locked to the song
+    if (t >= length()) stop();
+  }
+  const hit = impact();
+  const p = Math.min(t / hit, 1);
+  const ease = p*p*(3 - 2*p);                       // smooth start and finish
+  const after = Math.max(0, (t - hit) / (length() - hit));
+  // distance between the two centres: far apart, then cities touch, then they grind together
+  const gap = (H + R) + (R*2.35 - H - R)*ease - Math.min(Math.max(0,t-hit)/4, 1)*R*1.1;   // 4 seconds of crushing
+  const q = Math.max(0, t - hit - 4);                       // seconds since they broke apart
+  const shake = playing && p === 1 ? (1 - after*.6)*7 : p > .8 && playing ? (p - .8)*10 : 0;
+
+  g.setTransform(1,0,0,1,0,0);
+  g.fillStyle = '#070a1c'; g.fillRect(0,0,W,H);
+  g.fillStyle = '#fff'; for (const [sx,sy,sz] of stars) g.fillRect(sx,sy,sz,sz);
+
+  g.translate((Math.random()-.5)*shake, (Math.random()-.5)*shake);
+  const half = world.width/2;
+  const side = dir => {   // dir 1 = lower half of the screen, -1 = upper half
+    g.save(); g.beginPath(); g.moveTo(-20, H/2 + dir*H);
+    for (let i=0;i<=40;i++) g.lineTo(-20 + (W+40)*i/40, H/2 + (i%2 ? 1 : -1)*(8 + (i*37%23))*Math.min(1, after*6));
+    g.lineTo(W+20, H/2 + dir*H); g.clip();
+  };
+  const earth = (img, cx, cy, rot, dir) => {
+    g.save(); g.translate(cx, cy); g.rotate(rot);
+    if (!q) g.drawImage(img, -half, -half);
+    else for (const pc of pieces){   // every chunk flies outwards, tumbling
+      const far = R*(1.4*(1 - Math.exp(-q/5)) + q*.02) * pc.speed;
+      g.save();
+      g.translate(pc.cx + pc.dx*far, pc.cy + pc.dy*far); g.rotate(pc.spin*Math.min(q,30)); g.translate(-pc.cx, -pc.cy);
+      g.beginPath(); pc.pts.forEach(v => g.lineTo(...v)); g.closePath();
+      g.save(); g.clip(); g.drawImage(img, -half, -half); g.restore();
+      g.strokeStyle = `rgba(255,140,40,${Math.max(.25, 1-q/12)})`; g.lineWidth = 3; g.stroke();   // molten edges
+      g.restore();
+    }
+    g.restore();
+  };
+  if (!q) side(1);
+  earth(world, W/2, H/2 + gap/2, 0);
+  if (!q){ g.restore(); side(-1); }
+  earth(upper, W/2, H/2 - gap/2, Math.PI);
+  if (!q) g.restore();
+  else { g.fillStyle = `rgba(255,245,220,${Math.max(0, 1-q/1.2)})`; g.fillRect(-20,-20,W+40,H+40); }
+
+  if (p === 1){
+    const glow = g.createRadialGradient(W/2,H/2,0,W/2,H/2,W*(q ? .22 : .3));
+    glow.addColorStop(0,'rgba(255,250,230,.9)'); glow.addColorStop(1,'rgba(255,170,90,0)');
+    g.fillStyle = glow; g.fillRect(0,0,W,H);
+    if (playing) for (let i=0;i<5;i++){
+      const dir = Math.random() < .5 ? -1 : 1;
+      bits.push({x:W/2 + (Math.random()-.5)*W*.2, y:H/2, vx:dir*(80+Math.random()*420), vy:(Math.random()-.5)*260, life:2.5, size:5+Math.random()*10, col:['#3d8b55','#be4637','#7d7d96','#ffb347'][Math.random()*4|0]});
+    }
+  }
+  bits = bits.filter(b => (b.life -= dt) > 0);
+  for (const b of bits){
+    b.x += b.vx*dt; b.y += b.vy*dt;
+    g.globalAlpha = Math.min(b.life,1); g.fillStyle = b.col;
+    g.fillRect(b.x, b.y, b.size, b.size); g.globalAlpha = 1;
+  }
+  if (after > .93){ g.fillStyle = `rgba(255,248,235,${(after-.93)/.07})`; g.fillRect(-10,-10,W+20,H+20); }
+
+  if (playing){
+    let text = '';
+    for (const l of lines){
+      const at = l.at ?? l.share * length();
+      if (at <= t) text = l.text;
+    }
+    if (text !== lyric.textContent) showLine(text);
+  }
+  requestAnimationFrame(draw);
+}
+
+function stop(){
+  playing = false; audio.pause(); document.body.classList.remove('playing');
+  document.getElementById('play').textContent = 'Replay';
+}
+
+document.getElementById('play').onclick = e => {
+  if (playing){ stop(); return; }
+  t = 0; bits = []; playing = true; lyric.textContent = '';
+  if (audio.src){ audio.currentTime = 0;
+    audio.play().catch(err => { stop(); lyric.textContent = 'Song could not play: ' + err.message; }); }
+  else lyric.textContent = 'No song loaded. Click Load song, or put song.mp3 next to index.html';
+  document.body.classList.add('playing'); e.target.textContent = 'Stop';
+};
+
+document.getElementById('song').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  stop(); t = 0; audio.src = URL.createObjectURL(f);
+  document.getElementById('play').textContent = 'Play';
+  lyric.textContent = 'Song ready';
+};
+
+// .lrc files are timed exactly; plain .txt lines are spread evenly over the song
+function readLyrics(source){
+  const rows = source.split(/\r?\n/);
+  const timed = [];
+  for (const r of rows){
+    const stamps = [...r.matchAll(/\[(\d+)[:.](\d+(?:\.\d+)?)\]/g)];
+    for (const m of stamps) timed.push({at:+m[1]*60 + +m[2], text:r.replace(/\[[^\]]*\]/g,'').trim()});
+  }
+  const plain = rows.filter(r => r.trim());
+  lines = timed.length ? timed.sort((a,b) => a.at - b.at)
+                       : plain.map((text,i) => ({text, share:(i + .5)/(plain.length + 1)}));
+}
+document.getElementById('words').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  readLyrics(await f.text()); lyric.textContent = 'Lyrics ready';
+};
+
+// picked up automatically when they sit in the same folder as this page
+fetch('song.mp3', {method:'HEAD'}).then(r => { if (r.ok && !audio.src) audio.src = 'song.mp3'; }).catch(() => {});
+fetch('lyrics.lrc').then(r => r.ok ? r.text() : '').then(x => { if (x && !lines.length) readLyrics(x); }).catch(() => {});
+
+addEventListener('resize', resize);
+resize();
+requestAnimationFrame(draw);
+function showLine(text){
+  lyric.textContent = text;
+  if (!text) return;
+
+  // the line slowly settles into view
+  lyric.animate([
+    {opacity:0, translate:'0 -12px', filter:'blur(8px)'},
+    {opacity:1, translate:'0 0', filter:'blur(0)'}
+  ], {duration:2200, easing:'ease-out'});
+
+  // a few drops falling from around the words
+  const range = document.createRange();
+  range.selectNodeContents(lyric);
+  const box = range.getBoundingClientRect();
+    for (let i = 0; i < 18; i++){
+    const a = document.createElement('span');
+    const size = 2 + Math.random()*4;
+    a.style.cssText = `position:fixed;pointer-events:none;width:${size}px;height:${size}px;
+      background:${Math.random() < .8 ? '#9a949c' : '#c9825a'};
+      left:${box.left + Math.random()*box.width}px;
+      top:${box.top + Math.random()*box.height}px`;
+    document.body.appendChild(a);
+    a.animate([
+      {opacity:0, translate:'0 0', rotate:'0deg'},
+      {opacity:.8, offset:.3},
+      {opacity:0, translate:`${Math.random()*80 - 40}px -90px`, rotate:'200deg'}
+    ], {duration:3000 + Math.random()*2000, delay:Math.random()*1200, fill:'both'})
+     .onfinish = () => a.remove();
+  }
+}
+const cover = document.createElement('button');
+cover.textContent = 'Tap to begin';
+cover.style.cssText = 'position:fixed;inset:0;width:100%;z-index:5;font-size:28px;background:#070a1ccc';
+cover.onclick = () => { cover.remove(); document.getElementById('play').click(); };
+document.body.appendChild(cover);
+</script>
+</body>
+</html>
